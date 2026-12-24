@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Fuel Route Planner</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
+    body { display: flex; flex-direction: column; }
+    header { padding: 12px 16px; background: #1f2937; color: #f9fafb; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+    form { display: flex; gap: 8px; flex-wrap: wrap; }
+    input { padding: 6px 8px; border: 1px solid #9ca3af; border-radius: 4px; min-width: 200px; }
+    button { padding: 6px 14px; border: 0; border-radius: 4px; background: #2563eb; color: #fff; cursor: pointer; }
+    .summary { display: flex; gap: 20px; font-size: 14px; }
+    .summary strong { display: block; font-size: 18px; }
+    .error { color: #fca5a5; }
+    #map { flex: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <form method="get">
+      <input name="start" placeholder="Start, e.g. Chicago, IL" value="{{ request.GET.start }}" required>
+      <input name="finish" placeholder="Finish, e.g. Houston, TX" value="{{ request.GET.finish }}" required>
+      <button type="submit">Plan route</button>
+    </form>
+    {% if error %}
+      <span class="error">{{ error }}</span>
+    {% elif trip %}
+      <div class="summary">
+        <div><strong>{{ trip.distance_miles }} mi</strong>Distance</div>
+        <div><strong>{{ trip.fuel_stops|length }}</strong>Fuel stops</div>
+        <div><strong>{{ trip.total_gallons_purchased }} gal</strong>Purchased</div>
+        <div><strong>${{ trip.total_fuel_cost }}</strong>Fuel cost</div>
+      </div>
+    {% endif %}
+  </header>
+  <div id="map"></div>
+
+  {{ trip|json_script:"trip-data" }}
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map("map").setView([39.5, -98.35], 4);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 18,
+      attribution: "&copy; OpenStreetMap contributors",
+    }).addTo(map);
+
+    const trip = JSON.parse(document.getElementById("trip-data").textContent);
+    if (trip) {
+      const path = trip.route.coordinates.map(([lon, lat]) => [lat, lon]);
+      const line = L.polyline(path, { color: "#2563eb", weight: 4 }).addTo(map);
+      map.fitBounds(line.getBounds(), { padding: [30, 30] });
+
+      L.marker([trip.start.latitude, trip.start.longitude]).addTo(map).bindPopup(`Start: ${trip.start.label}`);
+      L.marker([trip.finish.latitude, trip.finish.longitude]).addTo(map).bindPopup(`Finish: ${trip.finish.label}`);
+
+      trip.fuel_stops.forEach((stop, index) => {
+        L.circleMarker([stop.latitude, stop.longitude], {
+          radius: 8, color: "#b91c1c", fillColor: "#ef4444", fillOpacity: 0.9,
+        }).addTo(map).bindPopup(
+          `<b>${index + 1}. ${stop.name}</b><br>${stop.address}, ${stop.city}, ${stop.state}<br>` +
+          `Mile ${stop.route_mile} &middot; $${stop.price_per_gallon}/gal<br>` +
+          `${stop.gallons} gal &middot; $${stop.cost}`
+        );
+      });
+    }
+  </script>
+</body>
+</html>

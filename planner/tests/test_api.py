@@ -36,9 +36,14 @@ class RoutePlanApiTests(TestCase):
             latitude=40.02,
             longitude=-97.5,
         )
-        patcher = mock.patch("planner.services.trip_planner.fetch_route", return_value=ROUTE)
-        self.fetch_route = patcher.start()
-        self.addCleanup(patcher.stop)
+        route_patcher = mock.patch("planner.services.trip_planner.fetch_route", return_value=ROUTE)
+        self.fetch_route = route_patcher.start()
+        self.addCleanup(route_patcher.stop)
+
+        geocoder_patcher = mock.patch("planner.services.geocoding.requests.get")
+        self.geocoder_get = geocoder_patcher.start()
+        self.geocoder_get.return_value.json.return_value = []
+        self.addCleanup(geocoder_patcher.stop)
 
     def get_plan(self, **params):
         return self.client.get(reverse("route-plan"), params)
@@ -80,3 +85,22 @@ class RoutePlanApiTests(TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json()["detail"], "Routing service is unavailable.")
+
+    def test_response_links_to_map_view(self):
+        body = self.get_plan(start="Denver, CO", finish="Omaha, NE").json()
+
+        self.assertTrue(body["map_url"].endswith("/api/route/map/?start=Denver%2C+CO&finish=Omaha%2C+NE"))
+
+    def test_map_view_renders_trip(self):
+        response = self.client.get(reverse("route-map"), {"start": "Denver, CO", "finish": "Omaha, NE"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Prairie Fuel")
+        self.fetch_route.assert_called_once()
+
+    def test_map_view_shows_planning_errors(self):
+        response = self.client.get(reverse("route-map"), {"start": "Nowhere, ZZ", "finish": "Omaha, NE"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, "Could not find a US location", status_code=400)
+        self.geocoder_get.assert_called_once()
