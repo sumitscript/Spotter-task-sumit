@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 
+import numpy as np
+
 from planner.exceptions import FuelPlanError
 from planner.services.stations import StationOnRoute
-
-EPSILON = 1e-9
 
 
 @dataclass(frozen=True)
@@ -25,55 +25,39 @@ def plan_fuel_stops(
     total_miles: float,
     range_miles: float,
     miles_per_gallon: float,
+    stop_penalty: float = 0.0,
 ) -> FuelPlan:
-    """Cheapest refuelling plan for a vehicle that starts with a full tank.
+    """Minimum-cost refuelling plan for a vehicle that starts with a full tank.
 
-    At each stop, buy only enough fuel to reach the next cheaper station in range;
-    if none is in range, fill up (or buy just enough to finish) and move on to the
-    cheapest station reachable.
+    Dynamic programming over stations in route order, with fuel tracked in whole
+    miles of range. Every stop adds `stop_penalty` to the objective, so top-ups that
+    save less than that amount are folded into a neighbouring stop.
     """
     candidates = sorted(
         (station for station in stations if 0 <= station.route_mile <= total_miles),
         key=lambda station: station.route_mile,
     )
-    purchases = {}
-    position, fuel_miles = 0.0, range_miles
-    current, price = -1, float("inf")
+    capacity = int(range_miles)
+    positions = [round(station.route_mile) for station in candidates] + [round(total_miles)]
+    legs = np.diff(positions)
 
-    while position + fuel_miles < total_miles - EPSILON:
-        reachable = _reachable(candidates, current, position + range_miles)
-        cheaper = next((i for i in reachable if candidates[i].price < price), None)
+    cost = np.full(capacity + 1, np.inf)
+    cost[capacity] = 0.0
+    cost = _drive(cost, positions[0], 0)
+    sources = []
+    for index, station in enumerate(candidates):
+        cost, source = _refuel(cost, station.price / miles_per_gallon, stop_penalty)
+        sources.append(source)
+        cost = _drive(cost, legs[index], station.route_mile)
 
-        if cheaper is not None:
-            target = cheaper
-            needed = candidates[target].route_mile - position
-        elif total_miles <= position + range_miles:
-            _buy(purchases, current, total_miles - position - fuel_miles)
-            break
-        elif reachable:
-            target = min(reachable, key=lambda i: (candidates[i].price, -candidates[i].route_mile))
-            needed = range_miles
-        else:
-            raise FuelPlanError(
-                f"No fuel station within {range_miles:.0f} miles after route mile {position:.0f}."
-            )
-
-        if needed > fuel_miles:
-            _buy(purchases, current, needed - fuel_miles)
-            fuel_miles = needed
-
-        fuel_miles -= candidates[target].route_mile - position
-        position = candidates[target].route_mile
-        current, price = target, candidates[target].price
-
+    purchases = _backtrack(int(np.argmin(cost)), legs, sources)
     stops = [
         FuelStop(
             station=candidates[index],
             gallons=miles / miles_per_gallon,
             cost=miles / miles_per_gallon * candidates[index].price,
         )
-        for index, miles in purchases.items()
-        if miles > EPSILON
+        for index, miles in purchases
     ]
     return FuelPlan(
         stops=stops,
@@ -82,14 +66,33 @@ def plan_fuel_stops(
     )
 
 
-def _reachable(candidates, current, max_mile):
-    indexes = []
-    for index in range(current + 1, len(candidates)):
-        if candidates[index].route_mile > max_mile + EPSILON:
-            break
-        indexes.append(index)
-    return indexes
+def _drive(cost, miles, from_mile):
+    arrived = np.full_like(cost, np.inf)
+    if miles < len(cost):
+        arrived[: len(cost) - miles] = cost[miles:]
+    if not np.isfinite(arrived).any():
+        raise FuelPlanError(f"No reachable fuel station after route mile {from_mile:.0f}.")
+    return arrived
 
 
-def _buy(purchases, index, miles):
-    purchases[index] = purchases.get(index, 0.0) + miles
+def _refuel(cost, price_per_mile, stop_penalty):
+    levels = np.arange(len(cost))
+    credit = cost - levels * price_per_mile
+    best_credit = np.minimum.accumulate(credit)
+    best_level = np.maximum.accumulate(np.where(credit == best_credit, levels, 0))
+
+    with_stop = best_credit + levels * price_per_mile + stop_penalty
+    refuel = with_stop < cost
+    return np.where(refuel, with_stop, cost), np.where(refuel, best_level, levels)
+
+
+def _backtrack(final_fuel, legs, sources):
+    purchases = []
+    fuel = final_fuel
+    for index in reversed(range(len(sources))):
+        after = fuel + int(legs[index])
+        before = int(sources[index][after])
+        if after > before:
+            purchases.append((index, after - before))
+        fuel = before
+    return purchases[::-1]

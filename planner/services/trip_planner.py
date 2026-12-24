@@ -42,6 +42,7 @@ def _build_trip(start, finish):
         total_miles=route.distance_miles,
         range_miles=settings.VEHICLE_RANGE_MILES,
         miles_per_gallon=settings.VEHICLE_MILES_PER_GALLON,
+        stop_penalty=settings.FUEL_STOP_PENALTY_DOLLARS,
     )
     return TripPlan(
         origin=origin,
