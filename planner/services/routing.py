@@ -3,12 +3,9 @@ from dataclasses import dataclass
 import requests
 from django.conf import settings
 
+from planner.exceptions import ExternalServiceError, RouteNotFound
 from planner.services.geo import METERS_PER_MILE
 from planner.services.geocoding import Location
-
-
-class RoutingError(Exception):
-    pass
 
 
 @dataclass(frozen=True)
@@ -28,10 +25,10 @@ def fetch_route(origin: Location, destination: Location) -> Route:
         )
         payload = response.json()
     except (requests.RequestException, ValueError) as exc:
-        raise RoutingError("Routing service is unavailable.") from exc
+        raise ExternalServiceError("Routing service is unavailable.") from exc
 
     if payload.get("code") != "Ok" or not payload.get("routes"):
-        raise RoutingError(payload.get("message") or "No drivable route found between the locations.")
+        raise RouteNotFound("No drivable route found between the locations.")
 
     route = payload["routes"][0]
     return Route(

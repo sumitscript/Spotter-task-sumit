@@ -1,6 +1,7 @@
 from django.test import SimpleTestCase
 
-from planner.services.fuel_optimizer import FuelPlanError, plan_fuel_stops
+from planner.exceptions import FuelPlanError
+from planner.services.fuel_optimizer import plan_fuel_stops
 from planner.tests.factories import make_station
 
 

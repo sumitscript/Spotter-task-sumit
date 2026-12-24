@@ -1,12 +1,9 @@
 from dataclasses import dataclass
 
+from planner.exceptions import FuelPlanError
 from planner.services.stations import StationOnRoute
 
 EPSILON = 1e-9
-
-
-class FuelPlanError(Exception):
-    pass
 
 
 @dataclass(frozen=True)
